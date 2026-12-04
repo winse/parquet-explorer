@@ -149,6 +149,7 @@ export class ParquetEngine {
   private metaSummary: ParquetFileMetadataSummary | null = null;
 
   private rgCache = new Map<number, CachedRowGroup>();
+  private pageCache = new Map<string, Record<string, unknown>[]>();
   private cachedBytes = 0;
 
   constructor(filePath: string, options: ParquetEngineOptions = {}) {
@@ -160,6 +161,26 @@ export class ParquetEngine {
       memoryBudgetMB: options.memoryBudgetMB ?? 128,
       streamingThreshold: options.streamingThreshold ?? 50000,
     };
+  }
+
+  private arrowTableToRows(arrowTable: ArrowTable): Record<string, unknown>[] {
+    const rows: Record<string, unknown>[] = [];
+    for (let r = 0; r < arrowTable.numRows; r += 1) {
+      const rowObj: Record<string, unknown> = {};
+      for (const colName of this.columns) {
+        const colVec = arrowTable.getChild(colName);
+        const raw = colVec ? colVec.get(r) : null;
+        const fieldType = this.fieldTypeMap.get(colName) ?? '';
+        rowObj[colName] = normalizeParquetCell(
+          raw,
+          fieldType,
+          this.options.timestampFormat,
+          this.options.dateFormat,
+        );
+      }
+      rows.push(rowObj);
+    }
+    return rows;
   }
 
   public async open(): Promise<MetadataResult> {
@@ -280,33 +301,22 @@ export class ParquetEngine {
       return existing;
     }
 
-    if (!this.parquetFile) {
+    if (!this.fileBytes) {
       throw new Error('ParquetEngine not opened');
     }
 
     const rgMeta = this.metaSummary?.rowGroups[rgIndex];
-    const wasmTable = this.fileBytes && rgMeta
+    const wasmTable = rgMeta
       ? readParquet(this.fileBytes, { offset: rgMeta.startRow, limit: rgMeta.numRows })
-      : await this.parquetFile.read({ rowGroups: [rgIndex] });
+      : readParquet(this.fileBytes, { rowGroups: [rgIndex] });
     const arrowTable: ArrowTable = tableFromIPC(wasmTable.intoIPCStream());
 
-    const rows: Record<string, unknown>[] = [];
+    const rows = this.arrowTableToRows(arrowTable);
     const stats = new Map<string, { min: number | string; max: number | string }>();
 
-    for (let r = 0; r < arrowTable.numRows; r += 1) {
-      const rowObj: Record<string, unknown> = {};
+    for (const rowObj of rows) {
       for (const colName of this.columns) {
-        const colVec = arrowTable.getChild(colName);
-        const raw = colVec ? colVec.get(r) : null;
-        const fieldType = this.fieldTypeMap.get(colName) ?? '';
-        const norm = normalizeParquetCell(
-          raw,
-          fieldType,
-          this.options.timestampFormat,
-          this.options.dateFormat,
-        );
-        rowObj[colName] = norm;
-
+        const norm = rowObj[colName];
         if (typeof norm === 'number' || typeof norm === 'string') {
           const cur = stats.get(colName);
           if (!cur) {
@@ -317,7 +327,6 @@ export class ParquetEngine {
           }
         }
       }
-      rows.push(rowObj);
     }
 
     const approxBytes = Math.max(1024, rows.length * this.columns.length * 48);
@@ -368,18 +377,31 @@ export class ParquetEngine {
       Boolean(params.filters && Object.values(params.filters).some((v) => String(v ?? '').trim() !== ''));
     const hasSort = Boolean(params.sort);
 
-    if (!hasFilter && !hasSort) {
-      const targetEnd = Math.min(meta.totalRows, offset + limit);
-      const rows: Record<string, unknown>[] = [];
-      for (const rg of meta.rowGroups) {
-        if (rg.endRow <= offset) continue;
-        if (rg.startRow >= targetEnd) break;
-        const decoded = await this.loadRowGroup(rg.index);
-        const localStart = Math.max(0, offset - rg.startRow);
-        const localEnd = Math.min(rg.numRows, targetEnd - rg.startRow);
-        for (let i = localStart; i < localEnd; i += 1) {
-          rows.push(decoded.rows[i]);
+    // Ultra-fast direct page slice: decodes ONLY [offset, offset + limit) rows!
+    // Prevents decoding 500k+ row single-Row-Group files when only 100 rows are requested.
+    if (!hasFilter && !hasSort && this.fileBytes) {
+      const clampedLimit = Math.min(limit, Math.max(0, meta.totalRows - offset));
+      if (clampedLimit <= 0) {
+        return {
+          rows: [],
+          totalMatched: meta.totalRows,
+          offset,
+          limit,
+          prunedRowGroups: 0,
+          totalRowGroups: meta.numRowGroups,
+        };
+      }
+      const cacheKey = `${offset}:${clampedLimit}`;
+      let rows = this.pageCache.get(cacheKey);
+      if (!rows) {
+        const wasmTable = readParquet(this.fileBytes, { offset, limit: clampedLimit });
+        const arrowTable = tableFromIPC(wasmTable.intoIPCStream());
+        rows = this.arrowTableToRows(arrowTable);
+        if (this.pageCache.size >= 32) {
+          const oldest = this.pageCache.keys().next().value;
+          if (oldest !== undefined) this.pageCache.delete(oldest);
         }
+        this.pageCache.set(cacheKey, rows);
       }
       return {
         rows,
@@ -527,6 +549,7 @@ export class ParquetEngine {
 
   public dispose(): void {
     this.rgCache.clear();
+    this.pageCache.clear();
     this.cachedBytes = 0;
     if (this.parquetFile) {
       this.parquetFile.free();
