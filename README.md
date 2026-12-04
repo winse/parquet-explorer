@@ -78,8 +78,8 @@ code --install-extension parquet-explr-0.5.1.vsix
 ```bash
 git clone https://github.com/winse/data-viewer
 
-git clone https://github.com/winse/parquet-explr.git
-cd parquet-explr
+git clone https://github.com/winse/parquet-explorer.git
+cd parquet-explorer
 npm install
 cd webview && npm install && cd ..
 ```

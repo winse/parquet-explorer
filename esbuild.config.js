@@ -29,7 +29,12 @@ function copyParquetWasmBinary() {
 
 async function build() {
   try {
+    const dataViewerDir = process.env.DATA_VIEWER_PATH || path.resolve(__dirname, 'node_modules', '@winse', 'data-viewer');
     const reactAlias = {
+      '@winse/data-viewer/styles': path.join(dataViewerDir, 'src', 'styles', 'index.scss'),
+      '@winse/data-viewer/shell': path.join(dataViewerDir, 'dist', 'shell.js'),
+      '@winse/data-viewer/tabular': path.join(dataViewerDir, 'dist', 'tabular.js'),
+      '@winse/data-viewer': path.join(dataViewerDir, 'dist', 'index.js'),
       react: path.resolve(__dirname, 'node_modules', 'react'),
       'react-dom': path.resolve(__dirname, 'node_modules', 'react-dom'),
     };

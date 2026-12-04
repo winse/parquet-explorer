@@ -1,15 +1,44 @@
 import * as vscode from 'vscode';
 import { MessageHandlerContext } from '../types/parquet';
+import { ParquetEngine } from '../core/ParquetEngine';
 import { ParquetProcessor } from './ParquetProcessor';
 
 export class MessageHandler {
+  private engines = new Map<string, ParquetEngine>();
+
+  private getOrCreateEngine(filePath: string): ParquetEngine {
+    let engine = this.engines.get(filePath);
+    if (!engine) {
+      const config = vscode.workspace.getConfiguration('parquet-explr');
+      engine = new ParquetEngine(filePath, {
+        timestampFormat: config.get<string>('timestampFormat', 'YYYY-MM-DD HH:mm:ss.SSS'),
+        dateFormat: config.get<string>('dateFormat', 'YYYY-MM-DD'),
+        pageSize: config.get<number>('pageSize', 100),
+        memoryBudgetMB: config.get<number>('memoryBudgetMB', 128),
+      });
+      this.engines.set(filePath, engine);
+    }
+    return engine;
+  }
+
+  public disposeEngine(filePath?: string): void {
+    if (!filePath) return;
+    const engine = this.engines.get(filePath);
+    if (engine) {
+      engine.dispose();
+      this.engines.delete(filePath);
+    }
+  }
+
   public handle(message: any, context: MessageHandlerContext): void {
-    console.log('[MessageHandler] received', message.type, message, {
-      filePath: context.filePath,
-    });
     const { type, data } = message;
 
     switch (type) {
+      case 'rpc.request':
+        this.handleRpcRequest(message, context);
+        break;
+      case 'rpc.cancel':
+        break;
       case 'getData':
         this.handleGetData(context);
         break;
@@ -26,200 +55,158 @@ export class MessageHandler {
         this.showNotification(message, context);
         break;
       case 'savePreviewPreference':
-        this.savePreviewPreference(message, context);
+        this.savePreviewPreference(message);
         break;
       case 'getPreviewPreference':
         this.getPreviewPreference(context);
         break;
       case 'saveViewModePreference':
-        this.saveViewModePreference(message, context);
+        this.saveViewModePreference(message);
         break;
       case 'getViewModePreference':
         this.getViewModePreference(context);
         break;
       default:
-        console.log('Unknown message type:', type, message);
-    }
-  }
-
-  private savePreviewPreference(message: any, context: MessageHandlerContext): void {
-    const { isOpen, height } = message;
-    const config = vscode.workspace.getConfiguration('parquet-explr');
-
-    if (isOpen !== undefined) {
-      config.update('preference.previewPanelOpen', isOpen, vscode.ConfigurationTarget.Global);
-    }
-    if (height !== undefined) {
-      config.update('preference.previewPanelHeight', height, vscode.ConfigurationTarget.Global);
-    }
-
-    console.log('Preview preference saved:', { isOpen, height });
-  }
-
-  private getPreviewPreference(context: MessageHandlerContext): void {
-    const config = vscode.workspace.getConfiguration('parquet-explr');
-    const isOpen = config.get<boolean>('preference.previewPanelOpen', false);
-    const height = config.get<number>('preference.previewPanelHeight', 25);
-
-    context.panel.webview.postMessage({
-      type: 'previewPreference',
-      isOpen,
-      height,
-    });
-    console.log('Preview preference sent:', { isOpen, height });
-  }
-
-  private saveViewModePreference(message: any, context: MessageHandlerContext): void {
-    const { viewMode } = message;
-    const config = vscode.workspace.getConfiguration('parquet-explr');
-
-    if (viewMode !== undefined) {
-      config.update('preference.viewMode', viewMode, vscode.ConfigurationTarget.Global);
-    }
-
-    console.log('View mode preference saved:', viewMode);
-  }
-
-  private getViewModePreference(context: MessageHandlerContext): void {
-    const config = vscode.workspace.getConfiguration('parquet-explr');
-    const viewMode = config.get<string>('preference.viewMode', 'both');
-
-    context.panel.webview.postMessage({
-      type: 'viewModePreference',
-      viewMode,
-    });
-    console.log('View mode preference sent:', viewMode);
-  }
-
-  private showNotification(message: any, context: MessageHandlerContext): void {
-    const { message: notificationMessage, level } = message;
-    switch (level) {
-      case 'error':
-        vscode.window.showErrorMessage(notificationMessage);
         break;
-      case 'warning':
-        vscode.window.showWarningMessage(notificationMessage);
-        break;
-      default:
-        vscode.window.showInformationMessage(notificationMessage);
     }
   }
 
-  private async handleGetData(context: MessageHandlerContext): Promise<void> {
+  private async handleRpcRequest(message: any, context: MessageHandlerContext): Promise<void> {
+    const { requestId, method, params } = message;
     if (!context.filePath) {
       context.panel.webview.postMessage({
-        type: 'error',
-        message: 'No file path available. Please open a Parquet file first.',
+        type: 'rpc.response',
+        requestId,
+        error: { code: 'NO_FILE', message: 'No Parquet file path available.' },
       });
       return;
     }
 
     try {
+      const engine = this.getOrCreateEngine(context.filePath);
+      let result: unknown;
+      switch (method) {
+        case 'metadata.get':
+          result = await engine.open();
+          break;
+        case 'rows.fetch':
+          result = await engine.fetchRows(params || { offset: 0, limit: 100 });
+          break;
+        case 'column.stats':
+          result = await engine.getColumnStats(params.column, params);
+          break;
+        case 'export.stream': {
+          const ext = params.format === 'csv' ? 'csv' : params.format === 'jsonl' ? 'jsonl' : 'json';
+          const uri = await vscode.window.showSaveDialog({
+            defaultUri: vscode.Uri.file(`${context.filePath}.${ext}`),
+            filters: { [ext.toUpperCase()]: [ext] },
+          });
+          if (!uri) {
+            result = { rowCount: 0, cancelled: true };
+          } else {
+            const rowCount = await engine.exportToFile(uri.fsPath, params.format, params.scope, params);
+            vscode.window.showInformationMessage(`Exported ${rowCount.toLocaleString()} rows to ${uri.fsPath}`);
+            result = { savedPath: uri.fsPath, rowCount };
+          }
+          break;
+        }
+        default:
+          throw new Error(`Unsupported RPC method: ${method}`);
+      }
+      context.panel.webview.postMessage({ type: 'rpc.response', requestId, result });
+    } catch (error: unknown) {
       context.panel.webview.postMessage({
-        type: 'loading',
-        stage: 'reading',
-        message: 'Reading Parquet file...',
+        type: 'rpc.response',
+        requestId,
+        error: { code: 'HOST_ERROR', message: error instanceof Error ? error.message : String(error) },
       });
+    }
+  }
 
-      const config = vscode.workspace.getConfiguration('parquet-explr');
-      const timestampFormat = config.get<string>('timestampFormat', 'YYYY-MM-DD HH:mm:ss.SSS');
-      const dateFormat = config.get<string>('dateFormat', 'YYYY-MM-DD');
+  private savePreviewPreference(message: any): void {
+    const { isOpen, height } = message;
+    const config = vscode.workspace.getConfiguration('parquet-explr');
+    if (isOpen !== undefined) config.update('preference.previewPanelOpen', isOpen, vscode.ConfigurationTarget.Global);
+    if (height !== undefined) config.update('preference.previewPanelHeight', height, vscode.ConfigurationTarget.Global);
+  }
 
-      const parquetProcessor = new ParquetProcessor();
-      const { schema, records, metadata } = await parquetProcessor.processFile(
-        context.filePath,
-        timestampFormat || 'YYYY-MM-DD HH:mm:ss.SSS',
-        dateFormat || 'YYYY-MM-DD'
-      );
+  private getPreviewPreference(context: MessageHandlerContext): void {
+    const config = vscode.workspace.getConfiguration('parquet-explr');
+    context.panel.webview.postMessage({
+      type: 'previewPreference',
+      isOpen: config.get<boolean>('preference.previewPanelOpen', false),
+      height: config.get<number>('preference.previewPanelHeight', 25),
+    });
+  }
 
+  private saveViewModePreference(message: any): void {
+    const { viewMode } = message;
+    const config = vscode.workspace.getConfiguration('parquet-explr');
+    if (viewMode !== undefined) config.update('preference.viewMode', viewMode, vscode.ConfigurationTarget.Global);
+  }
+
+  private getViewModePreference(context: MessageHandlerContext): void {
+    const config = vscode.workspace.getConfiguration('parquet-explr');
+    context.panel.webview.postMessage({
+      type: 'viewModePreference',
+      viewMode: config.get<string>('preference.viewMode', 'both'),
+    });
+  }
+
+  private showNotification(message: any, _context: MessageHandlerContext): void {
+    const { message: notificationMessage, level } = message;
+    if (level === 'error') vscode.window.showErrorMessage(notificationMessage);
+    else if (level === 'warning') vscode.window.showWarningMessage(notificationMessage);
+    else vscode.window.showInformationMessage(notificationMessage);
+  }
+
+  private async handleGetData(context: MessageHandlerContext): Promise<void> {
+    if (!context.filePath) {
+      context.panel.webview.postMessage({ type: 'error', message: 'No file path available.' });
+      return;
+    }
+    try {
+      const engine = this.getOrCreateEngine(context.filePath);
+      const meta = await engine.open();
+      const firstPage = await engine.fetchRows({ offset: 0, limit: meta.pageSize ?? 100 });
       context.panel.webview.postMessage({
         type: 'data',
-        schema,
-        records,
-        header: metadata.columns,
-        total: metadata.numRows,
+        schema: meta.schema,
+        records: firstPage.rows,
+        header: meta.header,
+        total: meta.totalRows,
+        metadata: meta.metadata,
       });
-
-      if (metadata.numRows > records.length) {
-        context.panel.webview.postMessage({
-          type: 'showNotification',
-          level: 'warning',
-          message: `Loaded ${records.length.toLocaleString()} of ${metadata.numRows.toLocaleString()} rows for performance. ` +
-            'Use export to get full data.',
-        });
+    } catch (error: unknown) {
+      const processor = new ParquetProcessor();
+      try {
+        const { schema, records, metadata } = await processor.processFile(context.filePath);
+        context.panel.webview.postMessage({ type: 'data', schema, records, header: metadata.columns, total: metadata.numRows });
+      } catch (e) {
+        context.panel.webview.postMessage({ type: 'error', message: e instanceof Error ? e.message : String(error) });
       }
-    } catch (error: any) {
-      console.error('[MessageHandler] handleGetData error', { filePath: context.filePath, error });
-      context.panel.webview.postMessage({
-        type: 'error',
-        message: error.message || 'Failed to load Parquet file',
-      });
     }
   }
 
-  private async exportToCSV(data: any[], context: MessageHandlerContext): Promise<void> {
-    try {
-      const csv = this.convertToCSV(data);
-      const uri = await vscode.window.showSaveDialog({
-        defaultUri: vscode.Uri.file('export.csv'),
-        saveLabel: 'Export CSV',
-        filters: { 'CSV Files': ['csv'], 'All Files': ['*'] },
-      });
-      if (uri) {
-        await vscode.workspace.fs.writeFile(uri, Buffer.from(csv));
-        vscode.window.showInformationMessage(`CSV exported successfully to ${uri.fsPath}`);
-        context.panel.webview.postMessage({ type: 'exportComplete', format: 'CSV', message: 'CSV exported successfully' });
-      }
-    } catch (error: any) {
-      context.panel.webview.postMessage({ type: 'exportError', format: 'CSV', message: error.message });
-    }
+  private async exportToCSV(_data: any[], context: MessageHandlerContext): Promise<void> {
+    if (!context.filePath) return;
+    const uri = await vscode.window.showSaveDialog({ filters: { CSV: ['csv'] } });
+    if (!uri) return;
+    const engine = this.getOrCreateEngine(context.filePath);
+    const count = await engine.exportToFile(uri.fsPath, 'csv', 'all');
+    vscode.window.showInformationMessage(`Exported ${count} rows to ${uri.fsPath}`);
   }
 
-  private async exportToJSON(data: any[], context: MessageHandlerContext): Promise<void> {
-    try {
-      const json = JSON.stringify(data, null, 2);
-      const uri = await vscode.window.showSaveDialog({
-        defaultUri: vscode.Uri.file('export.json'),
-        saveLabel: 'Export JSON',
-        filters: { 'JSON Files': ['json'], 'All Files': ['*'] },
-      });
-      if (uri) {
-        await vscode.workspace.fs.writeFile(uri, Buffer.from(json));
-        vscode.window.showInformationMessage(`JSON exported successfully to ${uri.fsPath}`);
-        context.panel.webview.postMessage({ type: 'exportComplete', format: 'JSON', message: 'JSON exported successfully' });
-      }
-    } catch (error: any) {
-      context.panel.webview.postMessage({ type: 'exportError', format: 'JSON', message: error.message });
-    }
+  private async exportToJSON(_data: any[], context: MessageHandlerContext): Promise<void> {
+    if (!context.filePath) return;
+    const uri = await vscode.window.showSaveDialog({ filters: { JSON: ['json'] } });
+    if (!uri) return;
+    const engine = this.getOrCreateEngine(context.filePath);
+    const count = await engine.exportToFile(uri.fsPath, 'json', 'all');
+    vscode.window.showInformationMessage(`Exported ${count} rows to ${uri.fsPath}`);
   }
 
-  private async copyToClipboard(data: string, context: MessageHandlerContext): Promise<void> {
-    try {
-      await vscode.env.clipboard.writeText(data);
-      context.panel.webview.postMessage({ type: 'copyComplete', message: 'Copied to clipboard' });
-    } catch (error: any) {
-      context.panel.webview.postMessage({ type: 'copyError', message: error.message });
-    }
-  }
-
-  private convertToCSV(data: any[]): string {
-    if (!data || data.length === 0) return '';
-    const headers = Object.keys(data[0]);
-    const csvRows = [
-      headers.join(','),
-      ...data.map((row) =>
-        headers
-          .map((fieldName) => {
-            const value = row[fieldName];
-            const stringValue = String(value ?? '');
-            if (stringValue.includes(',') || stringValue.includes('"') || stringValue.includes('\n')) {
-              return `"${stringValue.replace(/"/g, '""')}"`;
-            }
-            return stringValue;
-          })
-          .join(',')
-      ),
-    ];
-    return csvRows.join('\n');
+  private async copyToClipboard(data: string, _context: MessageHandlerContext): Promise<void> {
+    await vscode.env.clipboard.writeText(String(data ?? ''));
   }
 }

@@ -1,6 +1,6 @@
 {
   "name": "parquet-explr-webview",
-  "version": "0.5.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -12,10 +12,10 @@
     "@blueprintjs/core": "^6.1.0",
     "@blueprintjs/icons": "^6.1.0",
     "@blueprintjs/table": "^6.0.14",
-    "data-viewer": "file:../../data-viewer",
     "prismjs": "^1.29.0",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "react-dom": "^18.3.1",
+    "@winse/data-viewer": "github:winse/data-viewer#feat/v1-optimization"
   },
   "devDependencies": {
     "@types/react": "^18.3.1",
