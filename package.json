@@ -101,6 +101,8 @@
   "scripts": {
     "clean": "node -e \"const fs=require('fs');fs.rmSync('dist',{recursive:true,force:true});for(const f of fs.readdirSync('.'))if(f.endsWith('.vsix'))fs.rmSync(f);\"",
     "build:common": "cd ../data-viewer && npm run clean && npm run build",
+    "setup": "node scripts/setup.js",
+    "setup:link": "node scripts/setup.js --no-install",
     "compile": "npm run check-types && node esbuild.config.js",
     "compile:prod": "npm run check-types && node esbuild.config.js --production",
     "check-types": "tsc --noEmit",
