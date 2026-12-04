@@ -8,6 +8,9 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    env:
+      VSCE_PAT: ${{ secrets.VSCE_PAT }}
+      OVSX_PAT: ${{ secrets.OVSX_PAT }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -18,11 +21,11 @@ jobs:
       - run: npm run compile:prod
       - run: npx @vscode/vsce package
       - name: Publish to VS Code Marketplace
-        if: ${{ secrets.VSCE_PAT != '' }}
-        run: npx @vscode/vsce publish -p ${{ secrets.VSCE_PAT }}
+        if: ${{ env.VSCE_PAT != '' }}
+        run: npx @vscode/vsce publish -p "$VSCE_PAT"
       - name: Publish to Open VSX Registry
-        if: ${{ secrets.OVSX_PAT != '' }}
-        run: npx ovsx publish *.vsix -p ${{ secrets.OVSX_PAT }}
+        if: ${{ env.OVSX_PAT != '' }}
+        run: npx ovsx publish *.vsix -p "$OVSX_PAT"
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
