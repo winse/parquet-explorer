@@ -15,7 +15,7 @@
     "prismjs": "^1.29.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "@winse/data-viewer": "github:winse/data-viewer#feat/v1-optimization"
+    "@winse/data-viewer": "github:winse/data-viewer#v1.0.0"
   },
   "devDependencies": {
     "@types/react": "^18.3.1",
