@@ -1,40 +1,60 @@
 import React from 'react';
 import {
+  DataTable,
   DataViewerApp,
+  SchemaView,
   ThemedDataViewer,
   useDataViewer,
-  DataTable,
-  SchemaView,
-} from 'data-viewer';
-import 'data-viewer/styles';
+} from '@winse/data-viewer';
+import '@winse/data-viewer/styles';
+import { ParquetMetadataPanel } from './MetadataPanel';
 
 const ParquetApp: React.FC = () => {
   const data = useDataViewer('Parquet');
-  const { schema, records, header, filteredRecords } = data;
 
   return (
     <DataViewerApp
       label="Parquet"
       data={data}
       schemaPanel={
-        schema && (
+        data.schema && (
           <SchemaView
-            schema={schema}
+            schema={data.schema}
+            enableComplexTypes={true}
             metadata={
-              schema?.row_groups !== undefined
-                ? { 'Row Groups': schema.row_groups }
+              data.schema?.row_groups !== undefined
+                ? { 'Row Groups': data.schema.row_groups }
                 : undefined
             }
           />
         )
       }
+      metadataPanel={<ParquetMetadataPanel metadata={data.metadata} />}
       recordsPanel={
         <DataTable
-          records={records}
-          header={header}
-          filteredRecords={filteredRecords}
-          schema={schema}
+          records={data.records}
+          header={data.header}
+          filteredRecords={data.filteredRecords}
+          schema={data.schema}
           enablePreview={true}
+          mode={data.mode}
+          totalMatched={data.totalMatched}
+          page={data.page}
+          pageSize={data.pageSize}
+          sort={data.sort}
+          filters={data.filters}
+          search={data.search}
+          expression={data.expression}
+          expressionError={data.expressionError}
+          onPageChange={data.setPage}
+          onPageSizeChange={data.setPageSize}
+          onSortChange={data.setSort}
+          onColumnFilterChange={data.setColumnFilter}
+          onSearchChange={data.setSearch}
+          onExpressionChange={data.setExpression}
+          onClearFilters={data.clearFilters}
+          onFetchColumnStats={data.fetchColumnStats}
+          onStreamExport={data.streamExport}
         />
       }
     />

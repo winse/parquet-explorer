@@ -4,7 +4,7 @@
   "displayName": "Parquet Explorer Solo",
   "description": "Professional Parquet file viewer with interactive data table, schema display, and export capabilities. Double-click to open .parquet files directly.",
   "icon": "images/logo.png",
-  "version": "0.5.1",
+  "version": "1.0.0",
   "engines": {
     "vscode": "^1.78.0"
   },
@@ -80,15 +80,29 @@
           ],
           "default": "both",
           "description": "The default view mode for the explorer."
+        },
+        "parquet-explr.pageSize": {
+          "type": "number",
+          "default": 100,
+          "minimum": 10,
+          "maximum": 5000,
+          "description": "Number of rows loaded per page in streaming mode"
+        },
+        "parquet-explr.memoryBudgetMB": {
+          "type": "number",
+          "default": 128,
+          "minimum": 16,
+          "maximum": 2048,
+          "description": "Maximum LRU cache memory budget (MB) for decoded Row Groups"
         }
       }
     }
   },
   "scripts": {
-    "clean": "if exist dist rmdir /s /q dist & if exist *.vsix del /q *.vsix",
+    "clean": "node -e \"const fs=require('fs');fs.rmSync('dist',{recursive:true,force:true});for(const f of fs.readdirSync('.'))if(f.endsWith('.vsix'))fs.rmSync(f);\"",
     "build:common": "cd ../data-viewer && npm run clean && npm run build",
-    "compile": "npm run build:common && npm run check-types && node esbuild.config.js",
-    "compile:prod": "npm run build:common && npm run check-types && node esbuild.config.js --production",
+    "compile": "npm run check-types && node esbuild.config.js",
+    "compile:prod": "npm run check-types && node esbuild.config.js --production",
     "check-types": "tsc --noEmit",
     "watch": "npm-run-all -p watch:*",
     "watch:esbuild": "node esbuild.config.js --watch",
@@ -97,7 +111,8 @@
     "pkg": "npm run clean && npm run compile:prod && npm run package",
     "publish": "vsce publish",
     "lint": "eslint . --ext .ts,.tsx",
-    "test": "npm run lint && node ./test/runTest.js"
+    "test": "npm run lint && node ./test/runTest.js",
+    "test:unit": "vitest run"
   },
   "dependencies": {
     "apache-arrow": "^14.0.2",
@@ -105,7 +120,8 @@
     "parquet-wasm": "^0.6.0",
     "prismjs": "^1.30.0",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "react-dom": "^18.3.1",
+    "@winse/data-viewer": "github:winse/data-viewer#feat/v1-optimization"
   },
   "devDependencies": {
     "@types/glob": "^8.1.0",
@@ -134,7 +150,8 @@
     "npm-run-all": "^4.1.5",
     "prettier": "^3.2.5",
     "sass": "^1.97.3",
-    "typescript": "^5.0.4"
+    "typescript": "^5.0.4",
+    "vitest": "^1.6.1"
   },
   "repository": {
     "url": "git+https://github.com/winse/parquet-explorer.git"
