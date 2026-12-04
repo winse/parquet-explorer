@@ -115,13 +115,16 @@
     "test:unit": "vitest run"
   },
   "dependencies": {
+    "@blueprintjs/core": "^6.1.0",
+    "@blueprintjs/icons": "^6.1.0",
+    "@blueprintjs/table": "^6.0.14",
+    "@winse/data-viewer": "github:winse/data-viewer#main",
     "apache-arrow": "^14.0.2",
     "date-and-time": "^4.3.0",
     "parquet-wasm": "^0.6.0",
     "prismjs": "^1.30.0",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "@winse/data-viewer": "github:winse/data-viewer#v1.0.0"
+    "react-dom": "^18.3.1"
   },
   "devDependencies": {
     "@types/glob": "^8.1.0",

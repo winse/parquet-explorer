@@ -31,6 +31,7 @@ async function build() {
   try {
     const dataViewerDir = process.env.DATA_VIEWER_PATH || path.resolve(__dirname, 'node_modules', '@winse', 'data-viewer');
     const reactAlias = {
+      '@winse/data-viewer/core': path.join(dataViewerDir, 'dist', 'core.js'),
       '@winse/data-viewer/styles': path.join(dataViewerDir, 'src', 'styles', 'index.scss'),
       '@winse/data-viewer/shell': path.join(dataViewerDir, 'dist', 'shell.js'),
       '@winse/data-viewer/tabular': path.join(dataViewerDir, 'dist', 'tabular.js'),
@@ -47,6 +48,7 @@ async function build() {
       platform: 'node',
       outfile: 'dist/extension.js',
       external: ['vscode'],
+      alias: { '@winse/data-viewer/core': path.join(dataViewerDir, 'dist', 'core.js') },
     };
 
     const webviewConfig = {
