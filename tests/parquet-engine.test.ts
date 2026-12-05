@@ -86,6 +86,24 @@ describe('ParquetEngine v1.0 (Footer-First, Row Group Lazy Load, Issue #2 Fix)',
     const lines = fs.readFileSync(exportPath, 'utf-8').trim().split('\n');
     expect(lines.length).toBe(250);
 
+
+    // Streaming export with Sparse Edit Overlay at global offset
+    const overlayExportPath = path.join(tmpDir, 'out_overlay.jsonl');
+    await engine.exportToFile(
+      overlayExportPath,
+      'jsonl',
+      'filtered',
+      { expression: 'id <= 5' },
+      { 2: { status: 'EDITED_IN_STAGING', amount: 999.99 } },
+    );
+    const overlayRows = fs
+      .readFileSync(overlayExportPath, 'utf-8')
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l));
+    expect(overlayRows[2].status).toBe('EDITED_IN_STAGING');
+    expect(overlayRows[2].amount).toBe(999.99);
+
     engine.dispose();
   });
 

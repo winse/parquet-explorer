@@ -73,16 +73,29 @@ export class MessageHandler {
 
   private async handleRpcRequest(message: any, context: MessageHandlerContext): Promise<void> {
     const { requestId, method, params } = message;
-    if (!context.filePath) {
-      context.panel.webview.postMessage({
-        type: 'rpc.response',
-        requestId,
-        error: { code: 'NO_FILE', message: 'No Parquet file path available.' },
-      });
-      return;
-    }
 
     try {
+      // Host clipboard bridge works even before file engine initialization
+      if (method === 'clipboard.write') {
+        await vscode.env.clipboard.writeText(String(params?.text ?? ''));
+        context.panel.webview.postMessage({ type: 'rpc.response', requestId, result: { ok: true } });
+        return;
+      }
+      if (method === 'clipboard.read') {
+        const text = await vscode.env.clipboard.readText();
+        context.panel.webview.postMessage({ type: 'rpc.response', requestId, result: { text } });
+        return;
+      }
+
+      if (!context.filePath) {
+        context.panel.webview.postMessage({
+          type: 'rpc.response',
+          requestId,
+          error: { code: 'NO_FILE', message: 'No Parquet file path available.' },
+        });
+        return;
+      }
+
       const engine = this.getOrCreateEngine(context.filePath);
       let result: unknown;
       switch (method) {
@@ -104,7 +117,13 @@ export class MessageHandler {
           if (!uri) {
             result = { rowCount: 0, cancelled: true };
           } else {
-            const rowCount = await engine.exportToFile(uri.fsPath, params.format, params.scope, params);
+            const rowCount = await engine.exportToFile(
+              uri.fsPath,
+              params.format,
+              params.scope,
+              params,
+              params.overlay,
+            );
             vscode.window.showInformationMessage(`Exported ${rowCount.toLocaleString()} rows to ${uri.fsPath}`);
             result = { savedPath: uri.fsPath, rowCount };
           }
