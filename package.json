@@ -109,12 +109,13 @@
     "watch": "npm-run-all -p watch:*",
     "watch:esbuild": "node esbuild.config.js --watch",
     "watch:tsc": "tsc --noEmit --watch",
-    "package": "vsce package",
+    "package": "vsce package --no-dependencies",
     "pkg": "npm run clean && npm run compile:prod && npm run package",
-    "publish": "vsce publish",
+    "publish": "vsce publish --no-dependencies",
     "lint": "eslint . --ext .ts,.tsx",
     "test": "npm run lint && node ./test/runTest.js",
-    "test:unit": "vitest run"
+    "test:unit": "vitest run",
+    "pub": "npm run compile:prod && vsce publish --no-dependencies"
   },
   "dependencies": {
     "@blueprintjs/core": "^6.1.0",
@@ -139,6 +140,7 @@
     "@typescript-eslint/eslint-plugin": "^7.0.0",
     "@typescript-eslint/parser": "^7.0.0",
     "@vscode/test-electron": "^2.3.0",
+    "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.27.0",
     "esbuild-sass-plugin": "^3.6.0",
     "eslint": "^8.39.0",
